@@ -1,88 +1,68 @@
-# PeerNest — Student Skill & Collaboration Management System Using Data Structures in C++
+<p align="center">
+  <a href="https://peernest-six.vercel.app/"><img src="docs/images/peernest.svg" width="100%" alt="PeerNest — Find people to build with"></a>
+</p>
 
-## Overview
+<p align="center">
+  <strong><a href="https://peernest-six.vercel.app/">Open PeerNest ↗</a></strong> &nbsp; · &nbsp;
+  <a href="#product-tour">Product tour</a> &nbsp; · &nbsp;
+  <a href="#inside-the-engine">Inside the engine</a> &nbsp; · &nbsp;
+  <a href="#local-setup">Local setup</a> &nbsp; · &nbsp;
+  <a href="server/README.md">API guide</a>
+</p>
 
-PeerNest is our university DSA project. Students often find project partners, hackathon teammates or study groups through word of mouth and scattered chat groups. In PeerNest a student registers their skills and interests, searches other students by skill, gets recommendations based on shared skills, and sends collaboration requests with a priority.
+**PeerNest helps students find teammates by skill and availability.** Search the campus directory, post an opening for a project or hackathon, and manage replies in one inbox. Students can also find study partners and practice for placements.
 
-Students can also post a requirement on the Requirements Board (for example "need a React developer for a hackathon"). Other students who see the post can click "I'm interested"; this sends a request to the post's owner, and the request takes the priority saved on the post. The owner then accepts or rejects it from their inbox.
+We built PeerNest as a university data structures project. A C++17 worker handles three decisions behind the interface — who matches a search, which peers to recommend and which request to show first.
 
-The search, recommendation and request-ordering logic is written in C++17 using standard library data structures. The web frontend and the Node.js API only collect input, store data (SQLite locally, PostgreSQL when hosted) and display results.
+## Product tour
 
-## Implemented features
+### 01 · Find a teammate
 
-- Student registration and login (bcrypt-hashed passwords, JWT sessions, local sign-out)
-- Student profile: department, year, skills, interests, availability, hours per week
-- Student directory with skill search ("Match skills": any or all selected skills) and metadata filters
-- Recommendations based on a deterministic scoring rule
-- Create a collaboration requirement (title, type, required skills, team size, deadline, priority)
-- Requirements Board: browse saved posts and send an "I'm interested" request to the owner
-- Send collaboration requests with a priority (High / Medium / Low); recipient can accept or reject
-- Pending requests ordered by the C++ request scheduler
-- API / engine health indicator in the app sidebar
+Imagine you need a React developer for a campus map. Select **React** in the [directory](https://peernest-six.vercel.app/students), filter for availability and open a profile to see what they want to work on. Add TypeScript and choose **All** to require both skills.
 
-## Technology stack
+[![Directory with skill, availability and collaboration filters above six example student profiles](docs/images/students.png)](https://peernest-six.vercel.app/students)
 
-| Layer | Technology |
-|---|---|
-| Frontend | React + TypeScript, TanStack Start/Router, HTML, CSS (Tailwind) |
-| API | Node.js + Express (zod validation, helmet, CORS, JWT) |
-| Persistence | SQLite (better-sqlite3) locally; PostgreSQL (`pg`, e.g. Neon Free) when `DATABASE_URL` is set |
-| DSA engine | C++17, built with CMake |
-| Node ↔ C++ | Long-running JSON-lines worker process (`peernest_worker`, nlohmann/json) |
+### 02 · Post an opening and review replies
 
-## Data structures used
+| [Requirements board](https://peernest-six.vercel.app/requirements) | [Request inbox](https://peernest-six.vercel.app/requests) |
+| --- | --- |
+| [![Example openings for a project, hackathon and study group](docs/images/requirements.png)](docs/images/requirements.png) | [![Collaboration inbox with requests sorted by priority](docs/images/requests.png)](docs/images/requests.png) |
+| Describe the work, required skills, team size, deadline and priority. Students can respond with **I'm interested**. | The post owner sees incoming requests and can accept or reject them. Replies inherit the original post's priority. |
 
-All in `engine/` (C++17 standard library only for the core):
+<sub>These screenshots use fictional profiles, posts and requests. Select an image to see more detail.</sub>
 
-| Structure | Where | Purpose |
-|---|---|---|
-| `std::vector<Student>` | `StudentStore::students_` | Owns all student records |
-| `std::unordered_map<std::string, size_t>` | `StudentStore::idIndex_` | Student ID → position in the vector (O(1) average lookup) |
-| `std::unordered_map<std::string, std::vector<std::string>>` | `StudentStore::skillIndex_` | Normalized skill (trimmed, lowercase) → student IDs |
-| `std::queue<Request>` | `RequestScheduler` | Normal requests, priority 2 (medium) and 3 (low), FIFO |
-| `std::priority_queue<Request, std::vector<Request>, Comparator>` | `RequestScheduler` | Urgent requests, priority 1 (high) |
+## Inside the engine
 
-Skill searches use `skillIndex_`; the other filters (name/skill text `q`, department, year, availability, interest) scan the candidate students in the vector. Trie, graph and AI-based matching are **not** implemented.
+**How do two students match?** PeerNest looks up candidates who share a skill. Each shared skill adds 10 points and each shared interest adds 1. For example, a peer who shares Python, SQL and a hackathon interest scores **21**. A peer who shares Python and two interests scores **12**. Ties break by name, then student ID.
 
-### Recommendation score
+| Operation | C++ data structure | How it works |
+| --- | --- | --- |
+| Store profiles | [`vector` and `unordered_map`](engine/include/peernest/student_store.h) | The vector holds records. An ID index locates each record in constant time on average. |
+| Search by skill | [Inverted index](engine/src/student_store.cpp) | Normalized skill names map to student IDs. Additional filters narrow the candidates. |
+| Rank peers | [StudentStore](engine/src/student_store.cpp) | Shared skills and interests determine the score. |
+| Order requests | [`priority_queue` and `queue`](engine/src/request_scheduler.cpp) | High priority goes first. Medium and low share one first-in, first-out queue. |
 
-```
-score = 10 × (number of shared skills) + 1 × (number of shared interests)
-```
+**Try the queue by hand.** If a low request arrives at 9:00, a medium at 9:05 and a high at 9:10, the inbox shows **high → low → medium**. High requests with the same priority keep their arrival order. Reading the list leaves the queues intact.
 
-Candidates are found through `skillIndex_`. Ties are broken by name, then ID. This is a simple deterministic heuristic, not machine learning or AI.
+<details>
+<summary><strong>View the architecture screen and follow a search through the code</strong></summary>
 
-### Request ordering policy
+![PeerNest architecture screen explaining search and scheduling](docs/images/architecture.png)
 
-- Priority 1 (High) → `priority_queue` (urgent).
-- Priority 2 (Medium) and 3 (Low) → one FIFO `queue`. Low is not ordered separately from Medium.
-- Pending list order: all urgent requests first; equal urgent priority is ordered by earlier arrival (sequence number); then normal requests in FIFO order.
-- Listing copies the containers, so it does not consume the queues. Resolved requests are removed by lazy deletion.
-- Limitation: normal requests can wait indefinitely (starvation) if urgent requests keep arriving.
+1. The [React interface](src/routes) sends a request through the [typed API client](src/lib/api/endpoints.ts).
+2. [Express](server/src/app.js) validates the input and reads the current records from [SQLite or PostgreSQL](server/src/db.js).
+3. The [Node bridge](server/src/engine.js) sends a JSON line to a long-running [C++ worker](engine/server/protocol.cpp).
+4. The worker rebuilds its indexes from that snapshot and returns the result. Persistent records stay in the database across restarts.
 
-## Architecture
+See the [engine guide](engine/README.md) for the implementation and [engine tests](engine/tests) for examples.
 
-```text
-React frontend ──HTTP──> Express API (/api) ──> SQLite or PostgreSQL (persistent source of truth)
-                                 │
-                                 └─ JSON lines (stdin/stdout) ─> C++17 peernest_worker
-                                       builds StudentStore / RequestScheduler
-                                       from a DB snapshot, returns results
-```
-
-For each search, recommendation or pending-request listing, the API loads current rows from the database and sends them to the C++ worker, which rebuilds its structures and returns the result. Restarting the server therefore loses no state. This is suitable for the small dataset of this project; it could later be optimized by keeping the structures warm.
-
-Repository layout:
-
-```text
-engine/   C++17 library, CLI demo, JSON-lines worker, tests (CMake)
-server/   Express API, SQLite schema, engine bridge, API tests
-src/      Frontend routes, components and typed API client (src/lib/api)
-```
+</details>
 
 ## Local setup
 
-### Prerequisites (Windows, MSYS2 UCRT64)
+Use **Node.js 24**, CMake, Ninja and a C++17 compiler. On Windows, use a checkout path like `C:\Projects\PeerNest`. The current router plugin interprets `++` in a parent folder as a regular expression and can fail during builds.
+
+### Windows toolchain
 
 The toolchain is expected at `C:\msys64\ucrt64\bin` (GCC, CMake, Ninja, GDB). Node.js 20+ is also required.
 
@@ -108,19 +88,20 @@ ctest --test-dir engine/build --output-on-failure
 
 ```bash
 cd server
-npm install
+npm ci
 npm run build:engine   # builds the C++ worker via CMake
 cp .env.example .env   # set JWT_SECRET etc.; never commit .env
 npm run dev            # http://localhost:4000, routes under /api
-npm test
 ```
 
 Environment variables: `PORT`, `NODE_ENV`, `JWT_SECRET`, `DATABASE_PATH` (default `server/data/peernest.sqlite`, local SQLite mode), `DATABASE_URL` (PostgreSQL; overrides SQLite when set), `CORS_ORIGIN`, `PEERNEST_ENGINE_PATH`. See `server/README.md`.
 
 ### 3. Run the frontend
 
+In another terminal at the repository root, install the frontend packages with Bun.
+
 ```bash
-npm install
+bun install --frozen-lockfile
 cp .env.frontend.example .env.local
 npm run dev
 ```
@@ -135,51 +116,23 @@ npm run dev
 | API | `cd server && npm test` |
 | Frontend | `npx vitest run` |
 
-## Deployment status
+## Deployment
 
-Both the frontend and the API are deployed, at $0/month on free tiers.
+| Component | Hosted on | Source |
+| --- | --- | --- |
+| [Web app](https://peernest-six.vercel.app/) | Vercel | [React, TanStack Start and Tailwind](src/) |
+| [API and worker health](https://peernest-api.onrender.com/api/health) | Render | [Express](server/) and [C++17](engine/) in one [Docker image](Dockerfile) |
+| Student profiles, posts and requests | Neon PostgreSQL | [Database adapter](server/src/db.js) |
 
-- **Frontend:** deployed on Vercel (Hobby plan, project `peernest`) at <https://peernest-six.vercel.app>. `VITE_PEERNEST_API_URL` is set to `https://peernest-api.onrender.com/api` in the Vercel production/preview/development environments; the built frontend bundle was inspected and the Render URL is embedded in it.
-- **Backend API:** live on Render (free plan, Docker, Singapore region, one instance, no persistent disk, connected to the GitHub `main` branch) at <https://peernest-api.onrender.com>. Render logs confirm the service started with PostgreSQL via `DATABASE_URL`, the Docker build compiled the C++ worker, CTest passed 2/2, and the service reported "live". `CORS_ORIGIN` allows the Vercel aliases `peernest-six.vercel.app`, `peernest-buildwise-hitpragya.vercel.app` and `peernest-git-main-buildwise-hitpragya.vercel.app`.
-- **Persistence:** hosted data lives in a Neon Free PostgreSQL database (project `peernest-db`, database `peernest`, Singapore). The running server's startup schema initialization created the three tables (`students`, `requirements`, `requests`). Render's free filesystem is ephemeral, so production never relies on local SQLite; SQLite remains for local development only.
-- **Free-tier limitations:** Render free services sleep after 15 minutes of inactivity, so the first request can take about a minute. Neon Free has limited storage and compute and scales to zero when idle; quotas can change, so check the Neon console for current limits. Fine for a college demo, not production-grade.
-- **Verification caveat:** the PostgreSQL adapter's automated tests run against `pg-mem`, an in-process emulator — they are not real database integration tests. Boot against the actual Neon database is verified only by the Render logs and the presence of the created schema. A direct HTTP call to `/api/health` has **not** been independently tested from this environment.
-- **Remaining verification (not yet done — do not claim it is complete):** open the API health endpoint in a browser, then test registration/login, student search, posting a requirement, and the request accept/reject flow end to end against the live deployment.
+The first API request can take longer when the service is idle. A healthy response reports `ok` for both `api` and `engine`. Keep database credentials and JWT secrets on the server.
 
-## Known limitations
+## Design trade-offs
 
-- Free hosting tiers: cold starts and limited database storage/compute
-- No password reset or rate limiting yet
-- Possible starvation of normal requests under continuous urgent traffic
-- No Trie, graph or AI components
-## Project walkthrough
+- Rebuilding the indexes per request keeps the worker in sync with the database. Larger cohorts would benefit from incremental index updates.
+- A continuous stream of urgent requests can delay the normal queue indefinitely.
+- The PostgreSQL adapter tests use `pg-mem`. Run a separate integration check against a test database before changing the schema.
+- Password reset and rate limiting are still open work. See the [roadmap](roadmap.md).
 
-The project can be understood through these main parts:
+---
 
-1. **Frontend (`src/`):** Contains the React and TypeScript pages for student profiles, directory, requirements and collaboration requests.
-
-2. **Backend (`server/`):** Handles API requests, authentication and communication with the database.
-
-3. **DSA Engine (`engine/`):** Contains the C++17 implementation of student searching, recommendations and request scheduling.
-
-4. **Database:** Stores student information, collaboration requirements and requests using PostgreSQL when deployed.
-
-### Main DSA implementation
-
-- `vector<Student>` stores student records.
-- `unordered_map` provides indexing for student IDs and skills.
-- `queue<Request>` maintains normal requests in FIFO order.
-- `priority_queue<Request>` handles high-priority requests.
-
-### Evaluation demonstration
-
-During the project demonstration, the following sections can be shown:
-
-- Student registration and profile management.
-- Student directory and skill-based search.
-- Student recommendations.
-- Creation of collaboration requirements.
-- Incoming and outgoing collaboration requests.
-- C++ engine implementation and database structure.
-
-Sample preview data is labelled in the interface. Live operations should be demonstrated after confirming the backend connection.
+<p align="center"><a href="https://peernest-six.vercel.app/">Open PeerNest</a> &nbsp; · &nbsp; <a href="https://peernest-six.vercel.app/architecture">Explore the architecture</a></p>
