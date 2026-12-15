@@ -1,0 +1,11 @@
+# Roadmap
+- [x] C++17 DSA engine in /engine (StudentStore, RequestScheduler, CLI demo, tests)
+- [x] Express + SQLite API in /server connected to the C++ JSON-lines worker
+- [x] API test suite (node:test)
+- [x] Frontend Architecture page aligned with the four approved structures
+- [x] Health status, sign-in prompt, sign-out and request priority controls
+- [x] Local VS Code setup (MSYS2 UCRT64 settings and tasks)
+- [x] Requirements Board, requirement-owner interest requests, and local end-to-end verification
+- [x] PostgreSQL adapter (DATABASE_URL) alongside local SQLite; free Render blueprint
+- [x] Deploy API (Render free, https://peernest-api.onrender.com) and frontend (Vercel, https://peernest-six.vercel.app) with Neon Free PostgreSQL
+- [ ] Verify the live user workflow end to end — open /api/health in a browser, then test registration/login, student search, requirement posting and request accept/reject against the production deployment
