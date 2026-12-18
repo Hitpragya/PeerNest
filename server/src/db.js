@@ -1,3 +1,4 @@
+import {roomSchema,roomRepo} from "./rooms.js";
 // Persistence layer. The database is the source of truth for all stored data.
 //
 // Two adapters implement ONE async repository interface used by app.js:
@@ -140,7 +141,8 @@ export async function openSqlite(databasePath) {
   const db = new Database(databasePath);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
-  db.exec(SQLITE_SCHEMA); // idempotent
+  db.exec(SQLITE_SCHEMA);
+  for (const ddl of roomSchema) db.exec(ddl); // idempotent
 
   const named = (list) => cols(list).map((c) => `@${c}`).join(",");
   const reqSelect = `SELECT r.*, f.name AS from_name, f.department AS from_department, t.name AS to_name, t.department AS to_department
@@ -194,6 +196,7 @@ export async function openSqlite(databasePath) {
         if (changed === 1) return { result: "ok" };
         return diagnose(s.requestById.get(id), recipientId);
       })(),
+    ...roomRepo((sql,args)=>db.prepare(sql).all(...args),(sql,args)=>db.prepare(sql).run(...args)),
     close: async () => db.close(),
   };
 }
@@ -213,9 +216,13 @@ export async function openPostgres({ connectionString, pool: injected } = {}) {
     // Neon URLs include sslmode=require; pg reads SSL settings from the URL itself.
     pool = new pg.Pool({ connectionString, max: 5 });
   }
-  for (const sql of PG_SCHEMA) await pool.query(sql); // idempotent
+  for (const sql of [...PG_SCHEMA,...roomSchema]) await pool.query(sql); // idempotent
 
   const one = async (sql, params) => (await pool.query(sql, params)).rows[0];
+  function pgQuery(sql,args){
+    let i=0;
+    return pool.query(sql.replace(/\?/g,()=>"$"+(++i)),args).then(result=>result.rows);
+  }
   const all = async (sql, params) => (await pool.query(sql, params)).rows;
   const placeholders = (list) => cols(list).map((_, i) => `$${i + 1}`).join(",");
   const values = (list, row) => cols(list).map((c) => row[c] ?? null);
@@ -267,6 +274,7 @@ export async function openPostgres({ connectionString, pool: injected } = {}) {
       if (res.rowCount === 1) return { result: "ok" };
       return diagnose(await one(`SELECT ${REQUEST_COLS} FROM requests WHERE id = $1`, [id]), recipientId);
     },
+    ...roomRepo(pgQuery,pgQuery),
     close: () => pool.end(),
   };
 }

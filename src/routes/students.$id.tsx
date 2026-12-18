@@ -1,3 +1,4 @@
+import {Endorsements} from "@/components/peernest/Endorsements";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { ArrowLeft, Clock, Send } from "lucide-react";
@@ -71,7 +72,7 @@ function Profile() {
               </div>
               <AvailabilityPill value={student.availability} />
             </div>
-            {student.bio && <p className="mt-6 text-foreground/80">{student.bio}</p>}
+            {!offline && <Endorsements id={student.id}/>}{student.bio && <p className="mt-6 text-foreground/80">{student.bio}</p>}
 
             <h2 className="mt-8 text-sm font-semibold uppercase tracking-wider text-muted-foreground">Skills</h2>
             <div className="mt-3 flex flex-wrap gap-2">{student.skills.map((s) => <SkillBadge key={s.name} skill={s} />)}</div>
