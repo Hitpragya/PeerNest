@@ -208,9 +208,56 @@ export function createApp({ db, engine, config }) {
   api.get("/auth/me", auth, (req, res) => res.json(toStudent(req.me, { includeEmail: true })));
 
   // ---- students (search and recommendations run in C++) ----
+  // Only participants of an accepted request can read or write its room.
+  async function room(req) {
+    const r = await db.findRequestById(req.params.id);
+    const user = req.me.id;
+    if (!r || r.status !== "accepted" || ![r.from_id,r.to_id].includes(user) ||
+        (await db.hidden(user)).has(r.from_id===user?r.to_id:r.from_id))
+      throw new HttpError(404,"unavailable","Workspace unavailable");
+    return r.id;
+  }
+  api.get("/endorsements/:id",auth,wrap(async(req,res)=>{
+    if((await db.hidden(req.me.id)).has(req.params.id)) throw new HttpError(404,"unavailable","Profile unavailable");
+    res.json(await db.endorsements(req.params.id,req.me.id));
+  }));
+  api.post("/rooms/:id/endorse",auth,wrap(async(req,res)=>{
+    const row=await db.findRequestById(await room(req));
+    const {on}=parse(z.object({on:z.boolean()}),req.body);
+    const target=row.from_id===req.me.id?row.to_id:row.from_id;
+    await db.endorse(req.me.id,target,on);
+    res.status(204).end();
+  }));
+  api.get("/rooms/:id",auth,wrap(async(req,res)=>{
+    res.set("Cache-Control","no-store").json(await db.history(await room(req)));
+  }));
+  api.post("/rooms/:id",auth,wrap(async(req,res)=>{
+    const id=await room(req);
+    const {body}=parse(z.object({body:z.string().trim().min(1).max(800)}),req.body);
+    await db.post(crypto.randomUUID(),id,req.me.id,body);
+    res.status(204).end();
+  }));
+  api.get("/blocks",auth,wrap(async(req,res)=>{
+    res.json((await db.blocks(req.me.id)).map(r=>r.target));
+  }));
+  api.post("/safety/:id",auth,wrap(async(req,res)=>{
+    const target=req.params.id;
+    if(target===req.me.id || !await db.findStudentById(target))
+      throw new HttpError(404,"not_found","Student unavailable");
+    const data=parse(z.discriminatedUnion("action",[
+      z.object({action:z.literal("report"),reason:z.string().trim().min(3).max(500)}),
+      z.object({action:z.literal("block")}),z.object({action:z.literal("unblock")})
+    ]),req.body);
+    if(data.action==="report")await db.report(req.me.id,target,data.reason);
+    else await db.block(req.me.id,target,data.action==="block");
+    res.status(204).end();
+  }));
+
+
   api.get("/students", auth, wrap(async (req, res) => {
     const f = parse(searchSchema, req.query);
-    const rows = await db.listStudents();
+    const hidden = await db.hidden(req.me.id);
+    const rows = (await db.listStudents()).filter(r=>!hidden.has(r.id));
     const byId = new Map(rows.map((r) => [r.id, r]));
     const result = await engine.call({
       action: "searchStudents",
@@ -231,7 +278,8 @@ export function createApp({ db, engine, config }) {
 
   // Must be registered before /students/:id
   api.get("/students/me/recommendations", auth, wrap(async (req, res) => {
-    const rows = await db.listStudents();
+    const hidden = await db.hidden(req.me.id);
+    const rows = (await db.listStudents()).filter(r=>!hidden.has(r.id));
     const byId = new Map(rows.map((r) => [r.id, r]));
     const result = await engine.call({
       action: "recommendStudents",
@@ -247,7 +295,7 @@ export function createApp({ db, engine, config }) {
   }));
 
   api.get("/students/:id", auth, wrap(async (req, res) => {
-    const row = await db.findStudentById(req.params.id);
+    const row = (await db.hidden(req.me.id)).has(req.params.id) ? null : await db.findStudentById(req.params.id);
     if (!row) throw new HttpError(404, "not_found", "Student not found");
     res.json(toStudent(row)); // no email for profile views
   }));
@@ -256,7 +304,8 @@ export function createApp({ db, engine, config }) {
   api.get("/requirements", auth, wrap(async (req, res) => {
     const { mine } = parse(listRequirementsSchema, req.query);
     const rows = await db.listRequirements(mine === "true" ? req.me.id : null);
-    res.json(rows.map(toRequirement));
+    const hidden = await db.hidden(req.me.id);
+    res.json(rows.filter(r=>!hidden.has(r.owner_id)).map(toRequirement));
   }));
 
   api.post("/requirements", auth, wrap(async (req, res) => {
@@ -301,11 +350,13 @@ export function createApp({ db, engine, config }) {
     for (const s of ["accepted", "rejected"]) {
       if (!status || status === s) out.push(...(await db.listRequests(req.me.id, direction, s)).map((r) => toRequest(r)));
     }
-    res.json(out);
+    const hidden = await db.hidden(req.me.id);
+    res.json(out.filter(r=>!hidden.has(r.from.id)&&!hidden.has(r.to.id)));
   }));
 
   api.post("/requests", auth, wrap(async (req, res) => {
     const body = parse(sendRequestSchema, req.body);
+    if ((await db.hidden(req.me.id)).has(body.toStudentId)) throw new HttpError(404,"not_found","Target unavailable");
     if (body.toStudentId === req.me.id) throw new HttpError(400, "invalid_target", "You cannot send a request to yourself");
     if (!(await db.findStudentById(body.toStudentId))) throw new HttpError(404, "not_found", "Target student not found");
     let title = "Collaboration request";
@@ -344,6 +395,8 @@ export function createApp({ db, engine, config }) {
 
   api.patch("/requests/:id", auth, wrap(async (req, res) => {
     const { status } = parse(respondSchema, req.body);
+    const existing = await db.findRequestById(req.params.id);
+    if(existing && (await db.hidden(req.me.id)).has(existing.from_id))throw new HttpError(404,"not_found","Request unavailable");
     // Atomic: the repository only updates when the caller is the recipient AND the request is pending.
     const r = await db.resolveRequest(req.params.id, req.me.id, status);
     if (r.result === "not_found") throw new HttpError(404, "not_found", "Request not found");

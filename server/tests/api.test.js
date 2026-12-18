@@ -213,6 +213,35 @@ describe("PeerNest API", () => {
     assert.deepEqual(rejectedList.body.map((r) => r.id), [stillPending[0].id]);
   });
 
+  test("accepted rooms exclude outsiders and enforce both directions of a block",async()=>{
+    const a=bearer(asha.token);
+    const [room]=(await request(app).get("/api/requests?status=accepted").set(a)).body;
+    const [pending]=(await request(app).get("/api/requests?status=pending").set(a)).body;
+    const other=room.from.id===bala.id?bala:chen;
+    const peer=bearer(other.token);
+    const outsider=bearer(other===bala?chen.token:bala.token);
+    const path="/api/rooms/"+room.id;
+    const safety="/api/safety/"+other.id;
+    await request(app).post(path+"/endorse").set(outsider).send({on:true}).expect(404);
+    for(const on of [true,true,false]){
+      await request(app).post(path+"/endorse").set(a).send({on}).expect(204);
+      assert.deepEqual((await request(app).get("/api/endorsements/"+other.id).set(a)).body,{mine:on,count:on?1:0});
+    }
+    await request(app).get("/api/rooms/"+pending.id).set(a).expect(404);
+    await request(app).get(path).set(outsider).expect(404);
+    await request(app).post(path).set(outsider).send({body:"test"}).expect(404);
+    await request(app).post(path).set(a).send({body:" "}).expect(400);
+    await request(app).post(path).set(a).send({body:"hello"}).expect(204);
+    assert.equal((await request(app).get(path).set(peer)).body[0].body,"hello");
+    await request(app).post(safety).set(a).send({action:"report",reason:"Test report"}).expect(204);
+    await request(app).post(safety).set(a).send({action:"block"}).expect(204);
+    await request(app).get(path).set(peer).expect(404);
+    await request(app).get(path).set(a).expect(404);
+    await request(app).get("/api/students/"+asha.id).set(peer).expect(404);
+    await request(app).post(safety).set(a).send({action:"unblock"}).expect(204);
+    await request(app).get(path).set(peer).expect(200);
+  });
+
   test("data and ordering survive a restart", async () => {
     const beforeRestart = (await request(app).get("/api/requests").set(bearer(asha.token))).body.map((r) => r.id);
     await shutdown();

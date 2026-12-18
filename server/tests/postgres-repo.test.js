@@ -27,6 +27,16 @@ describe("PostgreSQL repository (pg-mem)", () => {
     await repo.insertStudent(student("b", "b@example.com"));
   });
   after(async () => repo.close());
+  test("rooms, reports and block controls persist in the PostgreSQL adapter", async()=>{
+    await repo.block("a","b",true);
+    assert.ok((await repo.hidden("b")).has("a"));
+    await repo.block("a","b",false);
+    assert.equal((await repo.hidden("b")).size,0);
+    await repo.report("a","b","test issue");
+    await repo.endorse("a","b",true);
+    assert.deepEqual(await repo.endorsements("b","a"),{count:1,mine:true});
+    await repo.endorse("a","b",false);
+  });
 
   test("students round-trip with identical column names; email lookup is case-insensitive", async () => {
     const row = await repo.findStudentByEmail("A@EXAMPLE.COM");
@@ -60,6 +70,8 @@ describe("PostgreSQL repository (pg-mem)", () => {
   test("pending requests come back in arrival order", async () => {
     for (const [id, p] of [["r1", 3], ["r2", 1], ["r3", 2]]) {
       const d = await repo.insertRequest(reqRow(id, "a", "b", p));
+      await repo.post("msg-"+id,id,"a","sample");
+      assert.equal((await repo.history(id))[0].body,"sample");
       assert.equal(d.from_name, "A");
     }
     const ids = (await repo.listRequests("b", "incoming", "pending")).map((r) => r.id);
