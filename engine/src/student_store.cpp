@@ -176,25 +176,42 @@ std::vector<Recommendation> StudentStore::recommendStudents(const std::string& c
 
     // Step 2: score = 10 * shared skills + 1 * shared interests.
     std::unordered_set<std::string> myInterests(me.interests.begin(), me.interests.end());
+    // Borrow stable entries until selection finishes. Neither container grows here.
+    struct Candidate {
+        const Student* student;
+        std::vector<std::string>* skills;
+        int score;
+    };
+    std::vector<Candidate> ranked;
+    ranked.reserve(shared.size());
     for (auto& [id, skills] : shared) {
         const Student& other = students_[idIndex_.at(id)];
         int interestOverlap = 0;
         for (const auto& interest : other.interests)
             if (myInterests.count(interest)) ++interestOverlap;
-        std::sort(skills.begin(), skills.end());
-        Recommendation r;
-        r.student = other;
-        r.score = SHARED_SKILL_WEIGHT * static_cast<int>(skills.size()) + INTEREST_BONUS * interestOverlap;
-        r.sharedSkills = skills;
-        out.push_back(std::move(r));
+        const int score = SHARED_SKILL_WEIGHT * static_cast<int>(skills.size())
+                        + INTEREST_BONUS * interestOverlap;
+        ranked.push_back({&other, &skills, score});
     }
 
-    // Step 3: deterministic order - score desc, name asc, id asc.
-    std::sort(out.begin(), out.end(), [](const Recommendation& a, const Recommendation& b) {
+    // Only order the requested prefix and copy profiles that are returned.
+    const auto count = std::min(limit, ranked.size());
+    std::partial_sort(ranked.begin(), ranked.begin() + count, ranked.end(),
+                      [](const Candidate& a, const Candidate& b) {
         if (a.score != b.score) return a.score > b.score;
-        return byNameThenId(a.student, b.student);
+        return byNameThenId(*a.student, *b.student);
     });
-    if (out.size() > limit) out.resize(limit);
+    out.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& candidate = ranked[i];
+        auto& skills = *candidate.skills;
+        std::sort(skills.begin(), skills.end());
+        Recommendation r;
+        r.student = *candidate.student;
+        r.score = candidate.score;
+        r.sharedSkills = std::move(skills);
+        out.push_back(std::move(r));
+    }
     return out;
 }
 
