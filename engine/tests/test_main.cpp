@@ -176,7 +176,30 @@ static void testValidation() {
     CHECK(throwsInvalid([&] { s.submit(req("a", 1)); }));  // resolved ids stay reserved
 }
 
+static void testLimitedRanking() {
+    StudentStore store;
+    store.addStudent(make("self", "Owner", {"sql", "cpp"}, {"robotics"}));
+    for (int i = 99; i >= 0; --i) {
+        auto s = make("id" + std::to_string(i), "Same name", {"sql"}, {});
+        if (i % 3 == 0) s.skills.push_back("cpp");
+        if (i % 5 == 0) s.interests.push_back("robotics");
+        store.addStudent(s);
+    }
+    const auto all = store.recommendStudents("self", 200);
+    CHECK(all.size() == 100);
+    for (unsigned k : {0u, 1u, 5u, 33u, 99u, 100u, 101u}) {
+        const auto top = store.recommendStudents("self", k);
+        CHECK(top.size() == (k < 100 ? k : 100));
+        for (std::size_t i = 0; i < top.size() && i < all.size(); ++i) {
+            CHECK(top[i].student.id == all[i].student.id);
+            CHECK(top[i].score == all[i].score);
+            CHECK(top[i].sharedSkills == all[i].sharedSkills);
+        }
+    }
+}
+
 int main() {
+    testLimitedRanking();
     testAddAndGet();
     testNormalization();
     testSearchAllAny();
