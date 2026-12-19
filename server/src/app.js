@@ -228,6 +228,32 @@ export function createApp({ db, engine, config }) {
     await db.endorse(req.me.id,target,on);
     res.status(204).end();
   }));
+
+  // A wake-up carries no message data. Recheck permissions before reading.
+  const waiting = new Map();
+  api.get("/rooms/:id/changes",auth,wrap(async(req,res)=>{
+    const id = await room(req);
+    res.set("Cache-Control","no-store");
+    const cursor = String(req.query.after ?? "");
+    const readers = waiting.get(id) ?? new Set();
+    if(readers.size>=8) throw new HttpError(429,"busy","Too many room tabs");
+    waiting.set(id,readers);
+    let wake;
+    const changed = new Promise(resolve=>{wake=resolve;});
+    readers.add(wake);
+    res.once("close",wake);
+    const timer = setTimeout(wake,20000);
+    try {
+      const latest = (await db.history(id)).at(-1)?.id ?? "";
+      if(latest===cursor && !res.destroyed) await changed;
+    } finally {
+      clearTimeout(timer);
+      res.off("close",wake);
+      readers.delete(wake);
+      if(!readers.size) waiting.delete(id);
+    }
+    if(!res.destroyed) res.json(await db.history(await room(req)));
+  }));
   api.get("/rooms/:id",auth,wrap(async(req,res)=>{
     res.set("Cache-Control","no-store").json(await db.history(await room(req)));
   }));
@@ -235,6 +261,7 @@ export function createApp({ db, engine, config }) {
     const id=await room(req);
     const {body}=parse(z.object({body:z.string().trim().min(1).max(800)}),req.body);
     await db.post(crypto.randomUUID(),id,req.me.id,body);
+    for (const wake of waiting.get(id) ?? []) wake();
     res.status(204).end();
   }));
   api.get("/blocks",auth,wrap(async(req,res)=>{

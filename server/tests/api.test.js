@@ -231,7 +231,11 @@ describe("PeerNest API", () => {
     await request(app).get(path).set(outsider).expect(404);
     await request(app).post(path).set(outsider).send({body:"test"}).expect(404);
     await request(app).post(path).set(a).send({body:" "}).expect(400);
+    await request(app).get(path+"/changes").set(outsider).expect(404);
+    const watching=request(app).get(path+"/changes").set(peer).timeout(5000).expect(200).then(r=>r.body);
+    await new Promise(resolve=>setTimeout(resolve,80));
     await request(app).post(path).set(a).send({body:"hello"}).expect(204);
+    assert.equal((await watching)[0].body,"hello");
     assert.equal((await request(app).get(path).set(peer)).body[0].body,"hello");
     await request(app).post(safety).set(a).send({action:"report",reason:"Test report"}).expect(204);
     await request(app).post(safety).set(a).send({action:"block"}).expect(204);
