@@ -68,12 +68,15 @@ export function Room({ id, peer, name }: { id: string; peer: string; name: strin
   const [draft, edit] = useState("");
   const [sending, setSending] = useState(false);
   const last = useRef<string | undefined>(undefined);
+  const qc = useQueryClient();
+  const [fallback, slow] = useState(false);
   const history = useQuery({
     queryKey: ["room", id],
     queryFn: () => rooms.history(id),
     enabled: open,
     retry: false,
-    refetchInterval: open ? 10000 : false,
+    refetchInterval: (query) =>
+      open && (fallback || query.state.status === "error") ? 10000 : false,
     gcTime: 0,
   });
   const votes = useQuery({
@@ -82,6 +85,44 @@ export function Room({ id, peer, name }: { id: string; peer: string; name: strin
     enabled: open,
     retry: false,
   });
+  const cursor = history.data?.at(-1)?.id ?? "";
+  useEffect(() => {
+    if (!open || !history.isSuccess) return;
+    let stopped = false;
+    let controller: AbortController | undefined;
+    async function watch() {
+      while (!stopped) {
+        if (document.hidden) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        controller = new AbortController();
+        const timeout = setTimeout(() => controller?.abort(), 30000);
+        try {
+          const posts = await rooms.changes(id, cursor, controller.signal);
+          if (stopped) return;
+          slow(false);
+          const key = ["room", id];
+          const latest = qc.getQueryData<typeof posts>(key)?.at(-1)?.id ?? "";
+          if (latest !== cursor) return;
+          qc.setQueryData(key, posts);
+          if ((posts.at(-1)?.id ?? "") !== cursor) return;
+        } catch {
+          if (stopped) return;
+          slow(true);
+          await qc.invalidateQueries({ queryKey: ["room", id] });
+          await new Promise((r) => setTimeout(r, 30000));
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+    }
+    void watch();
+    return () => {
+      stopped = true;
+      controller?.abort();
+    };
+  }, [open, id, cursor, history.isSuccess, qc]);
   const newest = history.data?.at(-1);
   useEffect(() => {
     if (newest && last.current && last.current !== newest.id && newest.author === peer)
@@ -94,7 +135,10 @@ export function Room({ id, peer, name }: { id: string; peer: string; name: strin
       {open && (
         <>
           <p className="my-2 text-xs text-muted-foreground">
-            Latest 50 messages · refreshes every 10 seconds while open
+            Latest 50 messages ·{" "}
+            {fallback
+              ? "Reconnecting · checks every 10 seconds"
+              : "Automatic updates while viewing"}
           </p>
           {history.isError ? (
             <p role="alert">Room unavailable. Check your connection or access.</p>
@@ -112,6 +156,24 @@ export function Room({ id, peer, name }: { id: string; peer: string; name: strin
                   </li>
                 ))}
               </ol>
+              <button
+                type="button"
+                className="text-sm underline"
+                onClick={() =>
+                  edit(
+                    "Goal: " +
+                      String.fromCharCode(10) +
+                      "My part: " +
+                      String.fromCharCode(10) +
+                      "Help needed: " +
+                      String.fromCharCode(10) +
+                      "Next check-in: ",
+                  )
+                }
+                disabled={sending || Boolean(draft)}
+              >
+                Plan a team check-in
+              </button>
               <form
                 className="mt-2 flex flex-wrap gap-2"
                 onSubmit={async (e) => {

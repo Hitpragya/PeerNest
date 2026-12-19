@@ -11,6 +11,8 @@ export const rooms = {
     apiRequest<CollaborationRequest[]>("/requests", {
       query: { box: "outgoing", status: "accepted" },
     }),
+  changes: (id: string, after: string, signal: AbortSignal) =>
+    apiRequest<Post[]>(room(id) + "/changes", { query: { after }, signal }),
   history: (id: string) => apiRequest<Post[]>(room(id)),
   send: (id: string, body: string) =>
     apiRequest<void>(room(id), { method: "POST", body: JSON.stringify({ body }) }),
