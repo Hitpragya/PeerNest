@@ -66,6 +66,11 @@ function Profile() {
               <div className="flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-2xl font-semibold">{student.name}</h1>
+                  {student.enrollmentChecked && (
+                    <p className="mt-1 text-sm text-primary">
+                      Enrollment checked by PeerNest on <time dateTime={student.enrollmentChecked}>{student.enrollmentChecked}</time>
+                    </p>
+                  )}
                   {offline && <SampleTag />}
                 </div>
                 <p className="text-muted-foreground">{student.department} · Year {student.year}</p>

@@ -13,6 +13,7 @@ export interface Skill {
 }
 
 export interface Student {
+  enrollmentChecked?: string;
   id: string;
   name: string;
   /** Only returned for the signed-in student (/auth/*); never in directory or profile views. */
