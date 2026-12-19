@@ -125,7 +125,30 @@ function toRequest(row, queue) {
   return r;
 }
 
+// Optional owner review, tied to a stable account and the name seen at review.
+export function enrollmentLookup(raw, now = Date.now) {
+  let records;
+  try { records = JSON.parse(raw || "[]"); } catch { records = []; }
+  const entries = new Map();
+  if (Array.isArray(records)) {
+    for (const record of records) {
+      if (typeof record?.id !== "string" || !record.id || !record.name ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(record.checked)) continue;
+      const start = Date.parse(record.checked + "T00:00:00Z");
+      if (!Number.isFinite(start) || new Date(start).toISOString().slice(0,10) !== record.checked) continue;
+      entries.set(record.id, { name:record.name, start, checked:record.checked });
+    }
+  }
+  return row => {
+    const entry = entries.get(row.id);
+    if (!entry || entry.name !== row.name) return undefined;
+    const age = now() - entry.start;
+    return age >= 0 && age < 180 * 86400000 ? entry.checked : undefined;
+  };
+}
+
 export function createApp({ db, engine, config }) {
+  const enrollment = enrollmentLookup(process.env.PEERNEST_ENROLLMENT_REVIEWS);
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
@@ -324,7 +347,7 @@ export function createApp({ db, engine, config }) {
   api.get("/students/:id", auth, wrap(async (req, res) => {
     const row = (await db.hidden(req.me.id)).has(req.params.id) ? null : await db.findStudentById(req.params.id);
     if (!row) throw new HttpError(404, "not_found", "Student not found");
-    res.json(toStudent(row)); // no email for profile views
+    res.json({ ...toStudent(row), enrollmentChecked: enrollment(row) }); // no email for profile views
   }));
 
   // ---- requirements ----

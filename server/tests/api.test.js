@@ -256,3 +256,19 @@ describe("PeerNest API", () => {
     assert.deepEqual(afterRestart, beforeRestart);
   });
 });
+
+import { enrollmentLookup } from "../src/app.js";
+test("owner reviews expire and never transfer across accounts or display names",()=>{
+  const row={id:"1",name:"Test"};
+  const raw=JSON.stringify([{...row,checked:"2026-02-01"}]);
+  let now=Date.parse("2026-02-01");
+  const lookup=enrollmentLookup(raw,()=>now);
+  assert.equal(lookup(row),"2026-02-01");
+  assert.equal(lookup({...row,id:"2"}),undefined);
+  assert.equal(lookup({...row,name:"Other"}),undefined);
+  assert.equal(enrollmentLookup("bad")(row),undefined);
+  now-=1;
+  assert.equal(lookup(row),undefined);
+  now+=180*86400000+1;
+  assert.equal(lookup(row),undefined);
+});

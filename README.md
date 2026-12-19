@@ -136,3 +136,14 @@ The first API request can take longer when the service is idle. A healthy respon
 ---
 
 <p align="center"><a href="https://peernest-six.vercel.app/">Open PeerNest</a> &nbsp; · &nbsp; <a href="https://peernest-six.vercel.app/architecture">Explore the architecture</a></p>
+
+### Optional enrollment reviews
+
+Only mark a profile after checking current student status with consent and confirming
+the same person controls the account. Use an in-person check or a university directory
+and a live signed-in profile. Do not collect ID photos, roll numbers or documents.
+Set PEERNEST_ENROLLMENT_REVIEWS on the API server only to a JSON array of records,
+each containing id (the account UUID), name (exact display name) and checked
+(the actual review day as YYYY-MM-DD in UTC). Restart the API after each change.
+Remove records on request. The mark appears on matching profiles for 180 days
+from the review date. It covers enrollment only. Empty configuration shows no marks.
